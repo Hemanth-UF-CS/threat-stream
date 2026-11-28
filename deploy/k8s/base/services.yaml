@@ -1,0 +1,163 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+  labels: {app.kubernetes.io/name: ingest, app.kubernetes.io/part-of: threatstream}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app.kubernetes.io/name: ingest}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: ingest, app.kubernetes.io/part-of: threatstream}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: ingest
+          image: threatstream/ingest:local
+          imagePullPolicy: IfNotPresent
+          envFrom: [{configMapRef: {name: threatstream-config}}]
+          ports: [{name: metrics, containerPort: 9100}, {name: http, containerPort: 8081}]
+          readinessProbe: {httpGet: {path: /readyz, port: metrics}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ingest
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: ingest}
+  minReplicas: 2
+  maxReplicas: 12
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: detector
+  labels: {app.kubernetes.io/name: detector, app.kubernetes.io/part-of: threatstream}
+spec:
+  replicas: 3
+  selector: {matchLabels: {app.kubernetes.io/name: detector}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: detector, app.kubernetes.io/part-of: threatstream}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: detector
+          image: threatstream/detector:local
+          imagePullPolicy: IfNotPresent
+          envFrom: [{configMapRef: {name: threatstream-config}}]
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: metrics}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: detector
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: detector}
+  minReplicas: 3
+  maxReplicas: 12
+  metrics: [{type: Resource, resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sink
+  labels: {app.kubernetes.io/name: sink, app.kubernetes.io/part-of: threatstream}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app.kubernetes.io/name: sink}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: sink, app.kubernetes.io/part-of: threatstream}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: sink
+          image: threatstream/sink:local
+          imagePullPolicy: IfNotPresent
+          envFrom: [{configMapRef: {name: threatstream-config}}]
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: metrics}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: threatstream}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app.kubernetes.io/name: api}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: api, app.kubernetes.io/part-of: threatstream}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: api
+          image: threatstream/api:local
+          imagePullPolicy: IfNotPresent
+          envFrom: [{configMapRef: {name: threatstream-config}}]
+          ports: [{name: metrics, containerPort: 9100}, {name: http, containerPort: 8090}]
+          readinessProbe: {httpGet: {path: /readyz, port: metrics}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: metrics}, periodSeconds: 10}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: ingest}
+spec:
+  selector: {app.kubernetes.io/name: ingest}
+  ports: [{name: http, port: 8081, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api}
+spec:
+  selector: {app.kubernetes.io/name: api}
+  ports: [{name: http, port: 8090, targetPort: http}]
+---
+# Detector partitions cap parallelism at 12 (the events topic's partition
+# count); the HPA max matches it. A worker killed mid-batch loses nothing:
+# its partitions rebalance and uncommitted offsets are redelivered.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: detector}
+spec:
+  maxUnavailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: detector}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: threatstream-config}
+data:
+  TS_KAFKA_BROKERS: kafka:9092
+  TS_REDIS_ADDR: redis:6379
+  TS_CLICKHOUSE_ADDR: clickhouse:9000
+  TS_ADMIN_ADDR: ":9100"
+  TS_INGEST_ADDR: ":8081"
+  TS_API_ADDR: ":8090"
+  TS_REPLICATION: "1"

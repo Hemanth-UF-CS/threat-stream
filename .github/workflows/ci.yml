@@ -1,0 +1,95 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  services:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: services}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: services/go.mod, cache-dependency-path: services/go.sum}
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v6
+        with: {working-directory: services, version: latest}
+      - name: Unit, scenario-validation and race tests
+        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+      - run: go tool cover -func=coverage.out | tail -1
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  integration:
+    # Full pipeline on real Kafka, ClickHouse and Redis at reduced scale:
+    # 100k events, every scenario, plus zero-loss verification.
+    runs-on: ubuntu-latest
+    services:
+      redis: {image: "redis:7-alpine", ports: ["6379:6379"]}
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        env: {CLICKHOUSE_SKIP_USER_SETUP: "1"}
+        ports: ["9000:9000", "8123:8123"]
+      kafka:
+        image: apache/kafka:3.8.0
+        ports: ["9092:9092"]
+        env:
+          KAFKA_NODE_ID: "1"
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: services/go.mod, cache-dependency-path: services/go.sum}
+      - run: cd services && go build -o ../bin/ ./cmd/...
+      - name: Run pipeline and benchmark at small scale
+        env: {TS_REDIS_DB: "0", TS_RULES_DIR: rules, TS_IFOREST: ml/models/iforest.json}
+        run: |
+          for i in 1 2; do TS_ADMIN_ADDR=:911$i ./bin/detector & done
+          TS_ADMIN_ADDR=:9101 ./bin/ingest &
+          TS_ADMIN_ADDR=:9131 ./bin/sink &
+          sleep 8
+          cd services && ../bin/bench -events 100000 -eps 5000 -rounds 1 -out /tmp/ci-bench.json
+      - uses: actions/upload-artifact@v4
+        with: {name: ci-bench, path: /tmp/ci-bench.json}
+
+  ml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -r ml/requirements.txt ruff bandit pip-audit
+      - run: ruff check ml && bandit -q -r ml -ll && pip-audit -r ml/requirements.txt
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: dashboard}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 22, cache: npm, cache-dependency-path: dashboard/package-lock.json}
+      - run: npm ci && npm run lint && npm test && npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  infra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: cd deploy/terraform/aws && terraform fmt -check && terraform init -backend=false && terraform validate
+      - name: Kubernetes manifests
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz
+          kubectl kustomize deploy/k8s/overlays/kind | ./kubeconform -strict -summary -
+      - run: docker compose -f deploy/docker-compose.yml config -q
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with: {context: ., file: deploy/docker/Dockerfile, build-args: TARGET=detector, push: false}

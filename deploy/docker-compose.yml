@@ -1,0 +1,72 @@
+# docker compose -f deploy/docker-compose.yml up --build
+# Dashboard/API: http://localhost:8090   Ingest: http://localhost:8081/v1/events   Grafana: http://localhost:3000
+name: threatstream
+x-svc: &svc
+  build: {context: .., dockerfile: deploy/docker/Dockerfile}
+  environment: &env
+    TS_KAFKA_BROKERS: kafka:9092
+    TS_REDIS_ADDR: redis:6379
+    TS_CLICKHOUSE_ADDR: clickhouse:9000
+    TS_ADMIN_ADDR: ":9100"
+  depends_on:
+    kafka: {condition: service_healthy}
+    redis: {condition: service_started}
+    clickhouse: {condition: service_healthy}
+  restart: unless-stopped
+
+services:
+  kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xmx768m
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null"]
+      interval: 5s
+      retries: 30
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    environment: {CLICKHOUSE_SKIP_USER_SETUP: "1"}
+    ulimits: {nofile: {soft: 262144, hard: 262144}}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8123/ping"]
+      interval: 5s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+  ingest:
+    <<: *svc
+    build: {context: .., dockerfile: deploy/docker/Dockerfile, args: {TARGET: ingest}}
+    environment: {<<: *env, TS_INGEST_ADDR: ":8081"}
+    ports: ["8081:8081"]
+  detector:
+    <<: *svc
+    build: {context: .., dockerfile: deploy/docker/Dockerfile, args: {TARGET: detector}}
+    deploy: {replicas: 2}
+  sink:
+    <<: *svc
+    build: {context: .., dockerfile: deploy/docker/Dockerfile, args: {TARGET: sink}}
+  api:
+    <<: *svc
+    build: {context: .., dockerfile: deploy/docker/Dockerfile, args: {TARGET: api}}
+    environment: {<<: *env, TS_API_ADDR: ":8090", TS_LLM_URL: "${TS_LLM_URL:-}", TS_LLM_API_KEY: "${TS_LLM_API_KEY:-}", TS_LLM_MODEL: "${TS_LLM_MODEL:-}"}
+    ports: ["8090:8090"]
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes: ["./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9091:9090"]
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment: {GF_AUTH_ANONYMOUS_ENABLED: "true", GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
