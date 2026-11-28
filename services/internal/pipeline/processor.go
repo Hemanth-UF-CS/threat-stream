@@ -49,7 +49,7 @@ func (a *Alert) LatencyMS() float64 {
 
 // Suppressor dedupes repeated single-event and anomaly alerts per entity.
 type Suppressor interface {
-	Suppress(ctx context.Context, key string, ts time.Time, window time.Duration) (bool, error)
+	Suppress(ctx context.Context, key, eventID string, ts time.Time, window time.Duration) (bool, error)
 }
 
 type Processor struct {
@@ -89,7 +89,7 @@ func (p *Processor) Process(ctx context.Context, e *event.Event) ([]Alert, error
 			continue
 		}
 		entity := e.EntityKey()
-		ok, err := p.suppress(ctx, "sig:"+r.ID+":"+entity, e.Time)
+		ok, err := p.suppress(ctx, "sig:"+r.ID+":"+entity, e.ID, e.Time)
 		if err != nil {
 			return nil, err
 		}
@@ -106,7 +106,7 @@ func (p *Processor) Process(ctx context.Context, e *event.Event) ([]Alert, error
 			return nil, err
 		}
 		for _, f := range fs {
-			ok, err := p.suppress(ctx, "an:"+f.Detector+":"+f.Entity, e.Time)
+			ok, err := p.suppress(ctx, "an:"+f.Detector+":"+f.Entity, e.ID, e.Time)
 			if err != nil {
 				return nil, err
 			}
@@ -124,11 +124,11 @@ func (p *Processor) Process(ctx context.Context, e *event.Event) ([]Alert, error
 	return out, nil
 }
 
-func (p *Processor) suppress(ctx context.Context, key string, ts time.Time) (bool, error) {
+func (p *Processor) suppress(ctx context.Context, key, eventID string, ts time.Time) (bool, error) {
 	if p.Suppress == nil || p.SuppressWindow <= 0 {
 		return true, nil
 	}
-	return p.Suppress.Suppress(ctx, key, ts, p.SuppressWindow)
+	return p.Suppress.Suppress(ctx, key, eventID, ts, p.SuppressWindow)
 }
 
 func (p *Processor) newAlert(e *event.Event, r *sigma.Rule, kind, id string) Alert {

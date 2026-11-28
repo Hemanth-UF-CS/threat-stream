@@ -3,6 +3,7 @@ package correlate
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +22,7 @@ local ts, window = tonumber(ARGV[3]), tonumber(ARGV[4])
 local cur = redis.call('ZSCORE', zkey, member)
 if (not cur) or tonumber(cur) < ts then redis.call('ZADD', zkey, ts, member) end
 redis.call('ZREMRANGEBYSCORE', zkey, '-inf', ts - window)
-redis.call('LPUSH', lkey, evidence)
+redis.call('LPUSH', lkey, ts .. ':' .. evidence)
 redis.call('LTRIM', lkey, 0, 49)
 local ttl = math.ceil(window / 1000) + 60
 redis.call('EXPIRE', zkey, ttl)
@@ -30,10 +31,14 @@ return redis.call('ZCARD', zkey)
 `)
 
 var suppressScript = redis.NewScript(`
-local last = redis.call('GET', KEYS[1])
-local ts, window = tonumber(ARGV[1]), tonumber(ARGV[2])
-if last and ts - tonumber(last) < window then return 0 end
-redis.call('SET', KEYS[1], ts, 'PX', window + 60000)
+local last = redis.call('HMGET', KEYS[1], 'ts', 'ev')
+local ts, window, ev = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3]
+if last[1] then
+  if last[2] == ev then return 1 end
+  if ts - tonumber(last[1]) < window then return 0 end
+end
+redis.call('HSET', KEYS[1], 'ts', ts, 'ev', ev)
+redis.call('PEXPIRE', KEYS[1], window + 60000)
 return 1
 `)
 
@@ -54,14 +59,34 @@ func (r *Redis) Mark(ctx context.Context, key, sub, evidence string, ts time.Tim
 	return r.Count(ctx, key, sub, evidence, ts, window)
 }
 
-func (r *Redis) Suppress(ctx context.Context, key string, ts time.Time, window time.Duration) (bool, error) {
+func (r *Redis) Suppress(ctx context.Context, key, eventID string, ts time.Time, window time.Duration) (bool, error) {
 	n, err := suppressScript.Run(ctx, r.rdb, []string{key}, strconv.FormatInt(ts.UnixMilli(), 10),
-		strconv.FormatInt(window.Milliseconds(), 10)).Int()
+		strconv.FormatInt(window.Milliseconds(), 10), eventID).Int()
 	return n == 1, err
 }
 
-func (r *Redis) Evidence(ctx context.Context, key string, n int) ([]string, error) {
-	return r.rdb.LRange(ctx, key+":ev", 0, int64(n-1)).Result()
+func (r *Redis) Evidence(ctx context.Context, key string, n int, since time.Time) ([]string, error) {
+	raw, err := r.rdb.LRange(ctx, key+":ev", 0, int64(n-1)).Result()
+	if err != nil {
+		return nil, err
+	}
+	return inWindow(raw, since), nil
+}
+
+// inWindow keeps "ts:id" entries at or after since and returns their ids.
+func inWindow(raw []string, since time.Time) []string {
+	cut := since.UnixMilli()
+	var out []string
+	for _, e := range raw {
+		ts, id, ok := strings.Cut(e, ":")
+		if !ok {
+			continue
+		}
+		if t, err := strconv.ParseInt(ts, 10, 64); err == nil && t >= cut {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // ---- in-memory ---------------------------------------------------------------
@@ -71,11 +96,16 @@ type Memory struct {
 	mu   sync.Mutex
 	sets map[string]map[string]int64
 	ev   map[string][]string
-	last map[string]int64
+	last map[string]fired
+}
+
+type fired struct {
+	ts int64
+	ev string
 }
 
 func NewMemory() *Memory {
-	return &Memory{sets: map[string]map[string]int64{}, ev: map[string][]string{}, last: map[string]int64{}}
+	return &Memory{sets: map[string]map[string]int64{}, ev: map[string][]string{}, last: map[string]fired{}}
 }
 
 func (m *Memory) Count(_ context.Context, key, member, evidence string, ts time.Time, window time.Duration) (int, error) {
@@ -96,7 +126,7 @@ func (m *Memory) Count(_ context.Context, key, member, evidence string, ts time.
 			delete(s, k)
 		}
 	}
-	l := append([]string{evidence}, m.ev[key]...)
+	l := append([]string{strconv.FormatInt(t, 10) + ":" + evidence}, m.ev[key]...)
 	if len(l) > 50 {
 		l = l[:50]
 	}
@@ -108,23 +138,28 @@ func (m *Memory) Mark(ctx context.Context, key, sub, evidence string, ts time.Ti
 	return m.Count(ctx, key, sub, evidence, ts, window)
 }
 
-func (m *Memory) Suppress(_ context.Context, key string, ts time.Time, window time.Duration) (bool, error) {
+func (m *Memory) Suppress(_ context.Context, key, eventID string, ts time.Time, window time.Duration) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := ts.UnixMilli()
-	if last, ok := m.last[key]; ok && t-last < window.Milliseconds() {
-		return false, nil
+	if last, ok := m.last[key]; ok {
+		if last.ev == eventID {
+			return true, nil
+		}
+		if t-last.ts < window.Milliseconds() {
+			return false, nil
+		}
 	}
-	m.last[key] = t
+	m.last[key] = fired{t, eventID}
 	return true, nil
 }
 
-func (m *Memory) Evidence(_ context.Context, key string, n int) ([]string, error) {
+func (m *Memory) Evidence(_ context.Context, key string, n int, since time.Time) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l := m.ev[key]
 	if len(l) > n {
 		l = l[:n]
 	}
-	return append([]string(nil), l...), nil
+	return inWindow(l, since), nil
 }

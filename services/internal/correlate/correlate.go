@@ -29,11 +29,15 @@ type Store interface {
 	// sub-rules fired within the window.
 	Mark(ctx context.Context, key, sub, evidence string, ts time.Time, window time.Duration) (int, error)
 	// Suppress returns true (fire) if key has not fired in the last window,
-	// measured in event time, and records ts as the last firing. Event time
-	// keeps replay of historical data behaving like live processing.
-	Suppress(ctx context.Context, key string, ts time.Time, window time.Duration) (bool, error)
-	// Evidence returns up to n recent evidence ids for key.
-	Evidence(ctx context.Context, key string, n int) ([]string, error)
+	// measured in event time, and records (ts, eventID) as the last firing.
+	// The same eventID always fires again: a worker that crashed after
+	// recording the firing but before publishing the alert must re-emit it
+	// when the event is redelivered (the alert id is deterministic, so
+	// downstream dedupes it).
+	Suppress(ctx context.Context, key, eventID string, ts time.Time, window time.Duration) (bool, error)
+	// Evidence returns up to n recent evidence ids for key recorded at or
+	// after since (the correlation window), newest first.
+	Evidence(ctx context.Context, key string, n int, since time.Time) ([]string, error)
 }
 
 // Getter is the event view the correlator needs.
@@ -111,7 +115,7 @@ func (c *Correlator) observe(ctx context.Context, base *sigma.Rule, ev Getter, e
 		// from the group and the event that crossed the threshold, so
 		// reprocessing the same events after a crash yields the same id and
 		// the alert table dedupes it.
-		fire, err := c.store.Suppress(ctx, "fired:"+key, ts, corr.Window)
+		fire, err := c.store.Suppress(ctx, "fired:"+key, eventID, ts, corr.Window)
 		if err != nil {
 			return out, err
 		}
@@ -119,7 +123,7 @@ func (c *Correlator) observe(ctx context.Context, base *sigma.Rule, ev Getter, e
 			continue
 		}
 		windowID := key + ":" + eventID
-		evidence, err := c.store.Evidence(ctx, key, 50)
+		evidence, err := c.store.Evidence(ctx, key, 50, ts.Add(-corr.Window))
 		if err != nil {
 			return out, err
 		}

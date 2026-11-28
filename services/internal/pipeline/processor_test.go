@@ -131,3 +131,18 @@ func TestReprocessingIsIdempotent(t *testing.T) {
 		t.Fatalf("ids differ across reprocessing: %v vs %v", a1, a2)
 	}
 }
+
+func TestRedeliveredEventReEmitsSuppressedAlert(t *testing.T) {
+	// Crash between "suppression recorded" and "alert published": on
+	// redelivery the same event must alert again (same id), not be
+	// swallowed by its own suppression record.
+	p := build(t)
+	e := event.Event{Time: time.Now().Add(-time.Minute), Category: event.Process, Source: "sysmon", Host: "ws-4", User: "x",
+		Action: "process_start", Fields: event.Fields{"Image": `C:\Windows\System32\vssadmin.exe`,
+			"CommandLine": "vssadmin delete shadows /all"}}
+	first := run(t, p, []event.Event{e})
+	again := run(t, p, []event.Event{e})
+	if len(first) != 1 || len(again) != 1 || first[0].ID != again[0].ID {
+		t.Fatalf("redelivery: first %d again %d", len(first), len(again))
+	}
+}

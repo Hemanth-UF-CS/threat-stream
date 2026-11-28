@@ -278,3 +278,27 @@ correlation: {type: temporal, rules: [failure_burst, ok_logon], group-by: [user]
 		t.Fatal("a burst of failures followed by success should fire")
 	}
 }
+
+func TestEvidenceLimitedToWindow(t *testing.T) {
+	for name, mk := range stores(t) {
+		t.Run(name, func(t *testing.T) {
+			c, e := setup(t, mk())
+			ctx := context.Background()
+			x := ev{"user": "gus"}
+			ts := time.Unix(1_700_000_000, 0)
+			// an old success long before the window, then the real sequence
+			_, _ = c.Observe(ctx, e.Rule("ok_logon"), x, "old", ts.Add(-24*time.Hour))
+			_, _ = c.Observe(ctx, e.Rule("failed_logon"), x, "f1", ts)
+			f, _ := c.Observe(ctx, e.Rule("ok_logon"), x, "new", ts.Add(time.Minute))
+			fired := only(f, "corr-temporal")
+			if len(fired) != 1 {
+				t.Fatal("temporal should fire")
+			}
+			for _, id := range fired[0].Evidence {
+				if id == "old" {
+					t.Fatal("evidence from outside the window was attached")
+				}
+			}
+		})
+	}
+}

@@ -198,3 +198,51 @@ func TestHaversine(t *testing.T) {
 		t.Fatalf("SF-Sydney %.0f km", km)
 	}
 }
+
+func TestCachedStateFlushesAndInvalidates(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	ctx := context.Background()
+	c := NewCachedState(rdb, 100)
+	_ = c.Set(ctx, "k", []byte("v1"), time.Hour)
+	if mr.Exists("an:k") {
+		t.Fatal("write should be buffered until Flush")
+	}
+	if b, _ := c.Get(ctx, "k"); string(b) != "v1" {
+		t.Fatal("cache must serve its own buffered write")
+	}
+	if err := c.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := mr.Get("an:k"); v != "v1" {
+		t.Fatal("flush did not reach redis")
+	}
+	// another worker updates redis; after invalidation we must see it
+	_ = mr.Set("an:k", "v2")
+	if b, _ := c.Get(ctx, "k"); string(b) != "v1" {
+		t.Fatal("expected cached value before invalidation")
+	}
+	_ = c.Invalidate(ctx)
+	if b, _ := c.Get(ctx, "k"); string(b) != "v2" {
+		t.Fatal("invalidate must drop cached values")
+	}
+}
+
+func TestCachedStateRetriesFailedFlush(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	ctx := context.Background()
+	c := NewCachedState(rdb, 100)
+	_ = c.Set(ctx, "k", []byte("v"), time.Hour)
+	mr.SetError("down")
+	if err := c.Flush(ctx); err == nil {
+		t.Fatal("flush should report the redis error")
+	}
+	mr.SetError("")
+	if err := c.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := mr.Get("an:k"); v != "v" {
+		t.Fatal("failed writes must be retried on the next flush")
+	}
+}

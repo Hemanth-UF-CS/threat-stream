@@ -76,15 +76,12 @@ var Scenarios = []Scenario{
 	{"impossible_travel", "T1078", "anomaly-impossible-travel", func(o *Org, r *rand.Rand, t time.Time, v user) []event.Event {
 		return []event.Event{
 			authEv(t, v.name, v.homeIP, "success", v.country, v.lat, v.lon),
-			authEv(t.Add(25*time.Minute), v.name, ext(r), "success", "AU", -33.87, 151.21),
+			authEv(t.Add(8*time.Minute), v.name, ext(r), "success", "AU", -33.87, 151.21),
 		}
 	}},
 	{"off_hours_login", "T1078", "anomaly-login-hour", func(o *Org, r *rand.Rand, t time.Time, v user) []event.Event {
-		night := t.Truncate(24 * time.Hour).Add(time.Duration((v.startHour+14)%24)*time.Hour + 17*time.Minute)
-		if night.Before(t) {
-			night = night.Add(24 * time.Hour)
-		}
-		return []event.Event{authEv(night, v.name, v.homeIP, "success", v.country, v.lat, v.lon)}
+		// Inject picks a victim whose working hours are far from t.
+		return []event.Event{authEv(t, v.name, v.homeIP, "success", v.country, v.lat, v.lon)}
 	}},
 	{"port_scan", "T1046", "ts-corr-portscan", func(o *Org, r *rand.Rand, t time.Time, v user) []event.Event {
 		var out []event.Event
@@ -190,13 +187,19 @@ func (o *Org) Inject(rounds int, d time.Duration) ([]event.Event, []Injection) {
 	r := rand.New(rand.NewSource(o.rng.Int63()))
 	var all []event.Event
 	var plan []Injection
+	used := map[string]bool{}
 	for k := 0; k < rounds; k++ {
 		for _, s := range Scenarios {
 			v := o.users[r.Intn(len(o.users))]
 			at := o.start.Add(time.Duration(r.Int63n(int64(d))))
-			if s.Name == "off_hours_login" || s.Name == "impossible_travel" {
-				// these reason about a user's history; keep victims distinct
+			switch s.Name {
+			case "impossible_travel":
+				// reasons about a user's history; keep victims distinct
 				v = o.users[(k*31+len(plan))%len(o.users)]
+			case "off_hours_login":
+				// the attack happens at `at`; the victim must be someone for
+				// whom that hour is far outside their working day
+				v = o.offHoursUser(r, at, used)
 			}
 			evs := label(s.build(o, r, at, v), s.Name)
 			for i := range evs {
@@ -208,4 +211,24 @@ func (o *Org) Inject(rounds int, d time.Duration) ([]event.Event, []Injection) {
 		}
 	}
 	return all, plan
+}
+
+// offHoursUser picks an unused victim for whom `at` is far outside their
+// working day. Reusing a victim would be unrealistic: their first odd login
+// is (correctly) folded into the baseline and makes the next one less odd.
+func (o *Org) offHoursUser(r *rand.Rand, at time.Time, used map[string]bool) user {
+	h := at.UTC().Hour()
+	var cands []user
+	for _, u := range o.users {
+		// at least 3 hours outside the working window [start, start+9)
+		if (h-u.startHour+24+3)%24 >= 15 && !used[u.name] {
+			cands = append(cands, u)
+		}
+	}
+	if len(cands) == 0 {
+		return o.users[r.Intn(len(o.users))]
+	}
+	v := cands[r.Intn(len(cands))]
+	used[v.name] = true
+	return v
 }

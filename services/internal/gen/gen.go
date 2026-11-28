@@ -17,6 +17,11 @@ import (
 	"github.com/Hemanth-UF-CS/threat-stream/services/internal/event"
 )
 
+// authShare is the fraction of background events that are logins. Logins
+// are rare next to flows, DNS and process events; at 3% a user in a
+// 10k-users-per-10k-eps org logs in about every 30 seconds of compressed time.
+const authShare = 0.03
+
 type user struct {
 	name      string
 	homeIP    string
@@ -33,12 +38,14 @@ type Org struct {
 	start time.Time
 }
 
+// cities, with the UTC offset that places their working day.
 var cities = []struct {
 	country  string
 	lat, lon float64
+	utcOff   int
 }{
-	{"US", 37.77, -122.42}, {"US", 40.71, -74.0}, {"US", 29.65, -82.32}, {"GB", 51.5, -0.12}, {"DE", 52.52, 13.4},
-	{"IN", 17.38, 78.48}, {"CA", 43.65, -79.38},
+	{"US", 37.77, -122.42, -8}, {"US", 40.71, -74.0, -5}, {"US", 29.65, -82.32, -5}, {"GB", 51.5, -0.12, 0},
+	{"DE", 52.52, 13.4, 1}, {"IN", 17.38, 78.48, 5}, {"CA", 43.65, -79.38, -5},
 }
 
 // NewOrg builds a deterministic organisation of nUsers users and nHosts hosts.
@@ -51,12 +58,13 @@ func NewOrg(seed int64, nUsers, nHosts int, start time.Time) *Org {
 	for i := 0; i < nUsers; i++ {
 		c := cities[r.Intn(len(cities))]
 		o.users = append(o.users, user{
-			name:      fmt.Sprintf("user%03d", i),
-			homeIP:    fmt.Sprintf("10.%d.%d.%d", 1+i/250, (i/10)%250, 10+i%200),
-			country:   c.country,
-			lat:       c.lat,
-			lon:       c.lon,
-			startHour: 7 + r.Intn(4),
+			name:    fmt.Sprintf("user%03d", i),
+			homeIP:  fmt.Sprintf("10.%d.%d.%d", 1+i/250, (i/10)%250, 10+i%200),
+			country: c.country,
+			lat:     c.lat,
+			lon:     c.lon,
+			// a 9-hour day starting 08:00-10:00 local, expressed in UTC
+			startHour: ((8+r.Intn(3)-c.utcOff)%24 + 24) % 24,
 			host:      o.hosts[i%nHosts],
 		})
 	}
@@ -78,17 +86,17 @@ func (o *Org) Benign(t time.Time) event.Event {
 	r := o.rng
 	u := o.users[r.Intn(len(o.users))]
 	p := r.Float64()
-	if p < 0.22 {
+	if p < authShare {
 		// People log in during their own working hours; pick someone who is
 		// at work now, or emit non-auth background if nobody is.
 		if w, ok := o.atWork(t); ok {
 			u = w
 		} else {
-			p = 0.22 + r.Float64()*0.78
+			p = authShare + r.Float64()*(1-authShare)
 		}
 	}
 	switch {
-	case p < 0.22: // authentication
+	case p < authShare: // authentication
 		outcome := "success"
 		if r.Float64() < 0.03 {
 			outcome = "failure" // typo
@@ -96,7 +104,7 @@ func (o *Org) Benign(t time.Time) event.Event {
 		return event.Event{Time: t, Category: event.Auth, Source: "okta", User: u.name, SrcIP: u.homeIP, Host: u.host,
 			Action: "login", Outcome: outcome,
 			Fields: event.Fields{"geo.country": u.country, "geo.lat": f64(u.lat), "geo.lon": f64(u.lon), "auth.method": "sso"}}
-	case p < 0.55: // network flow
+	case p < 0.53: // network flow
 		dst, port := ext(r), 443
 		if r.Float64() < 0.4 {
 			dst, port = fmt.Sprintf("10.0.0.%d", 5+r.Intn(20)), []int{443, 5432, 6379, 8080, 53}[r.Intn(5)]
@@ -106,11 +114,11 @@ func (o *Org) Benign(t time.Time) event.Event {
 		return event.Event{Time: t, Category: event.Network, Source: "zeek", Host: u.host, User: u.name, SrcIP: u.homeIP,
 			DstIP: dst, DstPort: port, Bytes: out, Action: "connect", Outcome: "success",
 			Fields: event.Fields{"bytes_in": fmt.Sprint(in), "duration_ms": fmt.Sprint(20 + r.Intn(4000)), "proto": "tcp"}}
-	case p < 0.72: // dns
+	case p < 0.78: // dns
 		names := []string{"mail.example.com", "api.example.net", "cdn.example.org", "docs.example.com", "intranet.example.local"}
 		return event.Event{Time: t, Category: event.DNS, Source: "zeek", Host: u.host, User: u.name, SrcIP: u.homeIP,
 			Action: "query", Fields: event.Fields{"query": names[r.Intn(len(names))], "qtype": "A"}}
-	case p < 0.92: // process
+	case p < 0.95: // process
 		procs := []struct{ img, cl string }{
 			{`C:\Program Files\Google\Chrome\Application\chrome.exe`, `chrome.exe --type=renderer`},
 			{`C:\Program Files\Microsoft Office\OUTLOOK.EXE`, `OUTLOOK.EXE`},
@@ -134,9 +142,9 @@ func (o *Org) Benign(t time.Time) event.Event {
 
 func (o *Org) atWork(t time.Time) (user, bool) {
 	h := t.UTC().Hour()
-	for tries := 0; tries < 8; tries++ {
+	for tries := 0; tries < 16; tries++ {
 		u := o.users[o.rng.Intn(len(o.users))]
-		if h >= u.startHour && h < u.startHour+9 {
+		if (h-u.startHour+24)%24 < 9 { // working window may wrap midnight UTC
 			return u, true
 		}
 	}
