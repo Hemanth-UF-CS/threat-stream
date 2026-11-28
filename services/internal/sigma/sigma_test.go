@@ -312,3 +312,45 @@ func BenchmarkMatchSigmaHQ(b *testing.B) {
 		e.Match(win, f)
 	}
 }
+
+func TestConditionListMeansOr(t *testing.T) {
+	r := mustRule(t, base+"detection:\n  a: {A: '1'}\n  b: {B: '1'}\n  condition: [a, b]\n")
+	if !r.Match(fields{"B": "1"}) || r.Match(fields{}) {
+		t.Fatal("a list of conditions is an OR")
+	}
+}
+
+func TestEqualityIsCaseInsensitive(t *testing.T) {
+	r := mustRule(t, base+"detection:\n  sel: {eventName: StopLogging}\n  condition: sel\n")
+	if !r.Match(fields{"eventName": "stoplogging"}) {
+		t.Fatal("Sigma string equality is case-insensitive")
+	}
+}
+
+func TestRegexIsCaseSensitive(t *testing.T) {
+	r := mustRule(t, base+"detection:\n  sel: {CommandLine|re: 'Invoke-[A-Z]'}\n  condition: sel\n")
+	if r.Match(fields{"CommandLine": "invoke-x"}) || !r.Match(fields{"CommandLine": "Invoke-X"}) {
+		t.Fatal("re modifier follows regex semantics (case-sensitive)")
+	}
+}
+
+func TestKeywordsIgnoreUnrelatedFields(t *testing.T) {
+	r := mustRule(t, base+"detection:\n  kw: ['mimikatz']\n  condition: kw\n")
+	if r.Match(fields{"User": "mimikatz-fan"}) {
+		t.Fatal("keyword search covers message-like fields only")
+	}
+}
+
+func TestTacticTagsNormalised(t *testing.T) {
+	r := mustRule(t, base+"tags: [attack.credential-access, attack.t1003.001, attack.g0016]\ndetection:\n  sel: {A: 1}\n  condition: sel\n")
+	if tac := r.Tactics(); len(tac) != 1 || tac[0] != "credential_access" {
+		t.Fatalf("tactics %v (hyphenated SigmaHQ tags must normalise; group tags are not tactics)", tac)
+	}
+}
+
+func TestNumericCompareOnNonNumberIsFalse(t *testing.T) {
+	r := mustRule(t, base+"detection:\n  sel: {bytes|gte: 10}\n  condition: sel\n")
+	if r.Match(fields{"bytes": "lots"}) {
+		t.Fatal("non-numeric values never satisfy numeric modifiers")
+	}
+}

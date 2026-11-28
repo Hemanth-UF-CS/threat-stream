@@ -14,3 +14,4 @@ coverage.out
 .claude/
 CLAUDE.md
 datasets/raw/
+.data/

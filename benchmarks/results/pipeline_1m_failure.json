@@ -1,0 +1,195 @@
+{
+  "acknowledged": 1001110,
+  "attack_events": 1110,
+  "config": {
+    "batch": 500,
+    "chaos": "../deploy/local/stack.sh kill-detector 2; ../deploy/local/stack.sh kill-sink 1; sleep 20; ../deploy/local/stack.sh start-detector 2",
+    "chaos_at": "30s",
+    "concurrency": 16,
+    "events": 1000000,
+    "scenario_rounds": 3,
+    "seed": 2026,
+    "target_eps": 10000
+  },
+  "detection_latency_ms": {
+    "max": 6957,
+    "n": 65,
+    "p50": 9,
+    "p95": 23,
+    "p99": 475
+  },
+  "end_to_end_eps": 9967.42,
+  "end_to_end_seconds": 100.44,
+  "environment": {
+    "cpu": "Apple M3",
+    "cpus": 8,
+    "go": "go1.27.4",
+    "goarch": "arm64",
+    "goos": "darwin",
+    "memory_gb": 8,
+    "note": "Kafka (1 broker), ClickHouse, Redis, ingest, detector workers, sink and this load generator on one machine"
+  },
+  "false_positive_alerts": 28,
+  "false_positives_by_rule": {
+    "anomaly-iforest": 28
+  },
+  "generated_at": "2026-11-28T12:26:53Z",
+  "history_events": 105000,
+  "ingest_eps": 10000.79,
+  "ingest_seconds": 100.1,
+  "missing_acknowledged": 0,
+  "request_retries": 0,
+  "scenarios": [
+    {
+      "scenario": "bruteforce_then_success",
+      "technique": "T1110",
+      "expected_rule": "ts-corr-bf-success",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "anomaly-login-hour"
+      ]
+    },
+    {
+      "scenario": "c2_known_bad_ip",
+      "technique": "T1071.001",
+      "expected_rule": "ts-c2-threat-intel",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "certutil_download",
+      "technique": "T1105",
+      "expected_rule": "19b08b1c-861d-4e75-a1ef-ea0c1baf202b",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "cloudtrail_disabled",
+      "technique": "T1562.008",
+      "expected_rule": "4db60cc0-36fb-42b7-9b58-a5b53019fb74",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "data_exfiltration",
+      "technique": "T1048",
+      "expected_rule": "anomaly-iforest",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "anomaly-egress"
+      ]
+    },
+    {
+      "scenario": "dns_tunneling",
+      "technique": "T1071.004",
+      "expected_rule": "ts-corr-dns-tunnel",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "encoded_powershell",
+      "technique": "T1059.001",
+      "expected_rule": "ts-encoded-powershell",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "impossible_travel",
+      "technique": "T1078",
+      "expected_rule": "anomaly-impossible-travel",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "anomaly-login-hour"
+      ]
+    },
+    {
+      "scenario": "lateral_movement",
+      "technique": "T1021",
+      "expected_rule": "ts-corr-lateral",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "anomaly-login-hour"
+      ]
+    },
+    {
+      "scenario": "local_admin_created",
+      "technique": "T1136.001",
+      "expected_rule": "ts-new-local-admin",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "mimikatz",
+      "technique": "T1003.001",
+      "expected_rule": "a642964e-bead-4bed-8910-1bb4d63e3b4d",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "off_hours_login",
+      "technique": "T1078",
+      "expected_rule": "anomaly-login-hour",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "password_spray",
+      "technique": "T1110.003",
+      "expected_rule": "ts-corr-spray",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "ts-corr-bf-success"
+      ]
+    },
+    {
+      "scenario": "port_scan",
+      "technique": "T1046",
+      "expected_rule": "ts-corr-portscan",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "ransomware_rename",
+      "technique": "T1486",
+      "expected_rule": "ts-corr-ransomware",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "security_group_opened",
+      "technique": "T1562.007",
+      "expected_rule": "ts-sg-open-world",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "6fb77778-040f-4015-9440-572aa9b6b580"
+      ]
+    },
+    {
+      "scenario": "shadow_copy_deletion",
+      "technique": "T1490",
+      "expected_rule": "ts-shadow-copy-delete",
+      "runs": 3,
+      "detected": 3
+    },
+    {
+      "scenario": "ssh_bruteforce",
+      "technique": "T1110.001",
+      "expected_rule": "ts-corr-bruteforce",
+      "runs": 3,
+      "detected": 3,
+      "also_fired": [
+        "ts-corr-bf-success"
+      ]
+    }
+  ],
+  "scenarios_passed": 18,
+  "scenarios_total": 18,
+  "stream_events": 1001110,
+  "total_alerts": 93
+}
