@@ -74,7 +74,7 @@ jobs:
     defaults: {run: {working-directory: dashboard}}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: {node-version: 22, cache: npm, cache-dependency-path: dashboard/package-lock.json}
       - run: npm ci && npm run lint && npm test && npm run build
       - run: npm audit --omit=dev --audit-level=high
