@@ -1,0 +1,94 @@
+title: Authentication failure
+id: ts-base-auth-failure
+name: auth_failure
+status: stable
+description: Any failed authentication. Feeds the brute-force and spray correlations; does not alert alone.
+logsource: {category: authentication}
+detection:
+  selection: {outcome: failure}
+  condition: selection
+level: informational
+---
+title: Successful authentication
+id: ts-base-auth-success
+name: auth_success
+status: stable
+logsource: {category: authentication}
+detection:
+  selection: {outcome: success}
+  condition: selection
+level: informational
+---
+title: Brute force against one account
+id: ts-corr-bruteforce
+status: stable
+description: 20 or more failed logins for one account within 5 minutes.
+correlation:
+  type: event_count
+  rules: [auth_failure]
+  group-by: [user]
+  timespan: 5m
+  condition: {gte: 20}
+level: high
+tags: [attack.credential_access, attack.t1110.001]
+falsepositives: [Misconfigured service account retrying with a stale password]
+---
+title: Password spray from one source
+id: ts-corr-spray
+status: stable
+description: Failed logins for 10 or more distinct accounts from one source address within 10 minutes.
+correlation:
+  type: value_count
+  rules: [auth_failure]
+  group-by: [src_ip]
+  timespan: 10m
+  condition: {field: user, gte: 10}
+level: high
+tags: [attack.credential_access, attack.t1110.003]
+falsepositives: [Shared NAT egress for a large office]
+---
+title: Failure burst (feeds brute-force-then-success)
+id: ts-corr-failure-burst
+name: failure_burst
+correlation:
+  type: event_count
+  rules: [auth_failure]
+  group-by: [user]
+  timespan: 5m
+  condition: {gte: 5}
+level: low
+---
+title: Successful login after a burst of failures
+id: ts-corr-bf-success
+status: stable
+description: A burst of failures followed by a success for the same account within 10 minutes, a likely guessed password.
+correlation:
+  type: temporal
+  rules: [failure_burst, auth_success]
+  group-by: [user]
+  timespan: 10m
+level: critical
+tags: [attack.credential_access, attack.initial_access, attack.t1110, attack.t1078]
+---
+title: Network logon to a host
+id: ts-base-network-logon
+name: network_logon
+logsource: {category: authentication, product: windows}
+detection:
+  selection: {EventID: 4624, LogonType: 3}
+  condition: selection
+level: informational
+---
+title: One account logging on to many hosts
+id: ts-corr-lateral
+status: stable
+description: Network logons by one account to 10 or more distinct hosts within 10 minutes.
+correlation:
+  type: value_count
+  rules: [network_logon]
+  group-by: [user]
+  timespan: 10m
+  condition: {field: host, gte: 10}
+level: high
+tags: [attack.lateral_movement, attack.t1021]
+falsepositives: [Vulnerability scanners and patch management accounts]

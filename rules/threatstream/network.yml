@@ -1,0 +1,58 @@
+title: Network connection
+id: ts-base-network-conn
+name: net_conn
+logsource: {category: network_connection}
+detection:
+  selection: {action: connect}
+  condition: selection
+level: informational
+---
+title: Port scan
+id: ts-corr-portscan
+status: stable
+description: One source touching 30 or more distinct ports on one destination within a minute.
+correlation:
+  type: value_count
+  rules: [net_conn]
+  group-by: [src_ip, dst_ip]
+  timespan: 1m
+  condition: {field: dst_port, gte: 30}
+level: medium
+tags: [attack.discovery, attack.t1046]
+falsepositives: [Authorised vulnerability scanning]
+---
+title: Connection to threat-intel listed address
+id: ts-c2-threat-intel
+status: stable
+description: Outbound connection to an address on the local intel list (198.18.5.0/24, a benchmarking range used here as a stand-in feed).
+logsource: {category: network_connection}
+detection:
+  selection:
+    DestinationIp|cidr: ['198.18.5.0/24']
+  condition: selection
+level: high
+tags: [attack.command_and_control, attack.t1071.001]
+---
+title: Long random DNS label
+id: ts-base-long-dns-label
+name: long_dns_label
+logsource: {category: dns}
+detection:
+  selection:
+    query|re: '^[a-z0-9]{32,}\.'
+  condition: selection
+level: informational
+---
+title: DNS tunnelling
+id: ts-corr-dns-tunnel
+status: stable
+description: 30 or more queries with long random labels from one host within 5 minutes.
+correlation:
+  type: event_count
+  rules: [long_dns_label]
+  group-by: [host]
+  timespan: 5m
+  condition: {gte: 30}
+level: high
+tags: [attack.command_and_control, attack.exfiltration, attack.t1071.004]
+falsepositives: [Some CDN and anti-virus lookups use long hashed labels]

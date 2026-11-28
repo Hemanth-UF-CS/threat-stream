@@ -1,0 +1,15 @@
+title: Security group opened to the internet
+id: ts-sg-open-world
+status: stable
+description: Ingress rule added for 0.0.0.0/0 or ::/0.
+logsource: {product: aws, service: cloudtrail}
+detection:
+  selection:
+    eventSource: ec2.amazonaws.com
+    eventName: AuthorizeSecurityGroupIngress
+  world:
+    - requestParameters.cidrIp: '0.0.0.0/0'
+    - requestParameters.cidrIpv6: '::/0'
+  condition: selection and world
+level: high
+tags: [attack.defense_evasion, attack.t1562.007]

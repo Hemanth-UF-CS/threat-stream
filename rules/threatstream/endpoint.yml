@@ -1,0 +1,62 @@
+title: Encoded PowerShell command
+id: ts-encoded-powershell
+status: stable
+description: PowerShell launched with an encoded command and a hidden window.
+logsource: {category: process_creation, product: windows}
+detection:
+  selection_img:
+    Image|endswith: ['\powershell.exe', '\pwsh.exe']
+  selection_enc:
+    CommandLine|windash|contains: [' -enc', ' -encodedcommand', ' -e ']
+  selection_hidden:
+    CommandLine|windash|contains: [' -w hidden', ' -windowstyle hidden']
+  condition: selection_img and selection_enc and selection_hidden
+level: high
+tags: [attack.execution, attack.defense_evasion, attack.t1059.001, attack.t1027]
+---
+title: Account added to local administrators
+id: ts-new-local-admin
+status: stable
+logsource: {category: process_creation, product: windows}
+detection:
+  selection:
+    Image|endswith: ['\net.exe', '\net1.exe']
+    CommandLine|contains|all: ['localgroup', 'administrators', '/add']
+  condition: selection
+level: high
+tags: [attack.persistence, attack.privilege_escalation, attack.t1136.001, attack.t1098]
+---
+title: Shadow copies deleted
+id: ts-shadow-copy-delete
+status: stable
+logsource: {category: process_creation, product: windows}
+detection:
+  selection:
+    Image|endswith: '\vssadmin.exe'
+    CommandLine|contains|all: ['delete', 'shadows']
+  condition: selection
+level: critical
+tags: [attack.impact, attack.t1490]
+---
+title: File renamed with ransomware extension
+id: ts-base-ransom-ext
+name: ransom_ext
+logsource: {category: file_rename, product: windows}
+detection:
+  selection:
+    TargetFilename|endswith: ['.locked', '.encrypted', '.crypt', '.enc']
+  condition: selection
+level: informational
+---
+title: Mass file encryption
+id: ts-corr-ransomware
+status: stable
+description: 50 or more files renamed to ransomware-style extensions on one host within 2 minutes.
+correlation:
+  type: event_count
+  rules: [ransom_ext]
+  group-by: [host]
+  timespan: 2m
+  condition: {gte: 50}
+level: critical
+tags: [attack.impact, attack.t1486]
