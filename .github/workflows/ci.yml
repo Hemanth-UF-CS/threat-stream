@@ -15,7 +15,7 @@ jobs:
         with: {go-version-file: services/go.mod, cache-dependency-path: services/go.sum}
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v6
-        with: {working-directory: services, version: latest, install-mode: goinstall}
+        with: {working-directory: services, version: v2.15.0, install-mode: goinstall}
       - name: Unit, scenario-validation and race tests
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
       - run: go tool cover -func=coverage.out | tail -1
