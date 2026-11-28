@@ -19,11 +19,11 @@ sinks and the load generator.
 | | Normal run | With failures |
 |---|---|---|
 | Events (benign + 54 injected attack runs) | 1,001,110 | 1,001,110 |
-| Throughput through ingest → Kafka → workers → ClickHouse | **9,973 eps** | __FAIL_EPS__ |
-| Detection latency, ingest → alert, p50 / p95 | **12 / 56 ms** | __FAIL_LAT__ |
-| Acknowledged events missing from storage | **0** | **__FAIL_MISSING__** |
-| Attack scenarios detected (18 types × 3 runs) | **18 / 18** | **__FAIL_SCEN__** |
-| False-positive alerts on 1M benign events | 28 | __FAIL_FP__ |
+| Throughput through ingest → Kafka → workers → ClickHouse | **9,973 eps** | **9,966 eps** |
+| Detection latency, ingest → alert, p50 / p95 | **12 / 56 ms** | **12 / 37 ms** (p99 613 ms during rebalance) |
+| Acknowledged events missing from storage | **0** | **0** |
+| Attack scenarios detected (18 types × 3 runs) | **18 / 18** | **18 / 18** |
+| False-positive alerts on 1M benign events | 28 | 28 |
 
 The failure run sends `SIGKILL` to one of three detector workers and one of
 two sinks 30 s into the stream, then restarts the detector 20 s later.

@@ -12,14 +12,14 @@
     "target_eps": 10000
   },
   "detection_latency_ms": {
-    "max": 6957,
+    "max": 6966,
     "n": 65,
-    "p50": 9,
-    "p95": 23,
-    "p99": 475
+    "p50": 12,
+    "p95": 37,
+    "p99": 613
   },
-  "end_to_end_eps": 9967.42,
-  "end_to_end_seconds": 100.44,
+  "end_to_end_eps": 9965.97,
+  "end_to_end_seconds": 100.45,
   "environment": {
     "cpu": "Apple M3",
     "cpus": 8,
@@ -33,9 +33,9 @@
   "false_positives_by_rule": {
     "anomaly-iforest": 28
   },
-  "generated_at": "2026-11-28T12:26:53Z",
+  "generated_at": "2026-11-28T12:51:32Z",
   "history_events": 105000,
-  "ingest_eps": 10000.79,
+  "ingest_eps": 10000.72,
   "ingest_seconds": 100.1,
   "missing_acknowledged": 0,
   "request_retries": 0,
