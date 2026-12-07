@@ -8,11 +8,9 @@
 package ingest
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,6 +22,8 @@ import (
 	"github.com/Hemanth-UF-CS/threat-stream/services/internal/event"
 	"github.com/Hemanth-UF-CS/threat-stream/services/internal/stream"
 )
+
+const maxNDJSONLineBytes = 1 << 20
 
 type Producer interface {
 	ProduceSync(ctx context.Context, rs ...*kgo.Record) kgo.ProduceResults
@@ -162,12 +162,17 @@ func decode(body []byte) ([]*event.Event, []rejection) {
 	}
 	var out []*event.Event
 	var rej []rejection
-	sc := bufio.NewScanner(bytes.NewReader(body))
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	line := 0
-	for sc.Scan() {
-		line++
-		b := bytes.TrimSpace(sc.Bytes())
+	// The whole body is already bounded by MaxBytesReader. Split it in
+	// place so an oversized line does not discard the remainder of the batch.
+	for line := 1; len(body) > 0; line++ {
+		raw, rest, _ := bytes.Cut(body, []byte{'\n'})
+		body = rest
+		if len(raw) > maxNDJSONLineBytes {
+			rej = append(rej, rejection{Line: line, Error: "NDJSON line exceeds 1 MiB"})
+			out = append(out, nil)
+			continue
+		}
+		b := bytes.TrimSpace(raw)
 		if len(b) == 0 {
 			out = append(out, nil)
 			continue
@@ -179,9 +184,6 @@ func decode(body []byte) ([]*event.Event, []rejection) {
 			continue
 		}
 		out = append(out, e)
-	}
-	if err := sc.Err(); err != nil {
-		rej = append(rej, rejection{Line: line + 1, Error: fmt.Sprint("read: ", err)})
 	}
 	return out, rej
 }

@@ -92,6 +92,28 @@ func TestPartialRejectionReportsLines(t *testing.T) {
 	}
 }
 
+func TestOversizedNDJSONLineDoesNotTruncateBatch(t *testing.T) {
+	p := &fakeProducer{}
+	bob := strings.Replace(line, "alice", "bob", 1)
+	invalid := strings.Replace(line, "okta", "", 1)
+	body := line + "\r\n" + strings.Repeat("x", (1<<20)+1) + "\n\n" + invalid + "\n" + bob
+	w := post(server(p), body)
+
+	var r response
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != http.StatusAccepted || r.Accepted != 2 || len(r.IDs) != 2 || len(r.Rejected) != 2 {
+		t.Fatalf("status %d, response %+v", w.Code, r)
+	}
+	if r.Rejected[0].Line != 2 || r.Rejected[1].Line != 4 {
+		t.Fatalf("wrong rejection line numbers: %+v", r.Rejected)
+	}
+	if len(p.recs) != 2 || string(p.recs[0].Key) != "u:alice" || string(p.recs[1].Key) != "u:bob" {
+		t.Fatalf("expected both valid records, produced %d", len(p.recs))
+	}
+}
+
 func TestAllInvalidIs400(t *testing.T) {
 	if w := post(server(&fakeProducer{}), "{bad\n"); w.Code != http.StatusBadRequest {
 		t.Fatal(w.Code)
