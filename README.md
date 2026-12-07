@@ -106,6 +106,12 @@ curl -s localhost:8081/v1/events -d '{"ts":"2026-11-28T12:00:00Z","category":"pr
   "fields":{"Image":"C:\\Windows\\System32\\vssadmin.exe","CommandLine":"vssadmin delete shadows /all"}}'
 ```
 
+The ingest endpoint accepts JSON arrays and newline-delimited JSON. Requests
+are limited to 16 MiB. An NDJSON line over 1 MiB is rejected by physical line
+number, and valid lines later in the same request are still sent to Kafka. A
+`202` acknowledges the accepted records, so check the response for rejected
+lines before treating the whole batch as accepted.
+
 **Kubernetes**: `kubectl apply -k deploy/k8s/overlays/kind` (restricted pods,
 HPAs capped at the partition count, PDB for detectors).
 **AWS**: `deploy/terraform/aws` (VPC, EKS, MSK with RF 3 / min ISR 2,
