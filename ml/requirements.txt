@@ -1,2 +1,2 @@
-numpy>=1.26
-scikit-learn>=1.5
+numpy>=2.6.0
+scikit-learn>=1.10.0
